@@ -1,0 +1,48 @@
+import { Price } from "@/components/storefront/Cards";
+import { StoreLayout } from "@/components/storefront/Layout";
+import { courses, diplomaForCourse, localizedCatalogText, localizedCategory, localizedDescription, localizedDuration, localizedLevel } from "@/data/catalog";
+import { useCart } from "@/contexts/CartContext";
+import { useLanguage } from "@/contexts/LanguageContext";
+import { usePurchaseAvailability } from "@/hooks/usePurchaseAvailability";
+import { trpc } from "@/lib/trpc";
+import { ArrowLeft, Check, ChevronDown, Clock3, Layers3, ShoppingBag } from "lucide-react";
+import { useState } from "react";
+import { Link, useLocation, useRoute } from "wouter";
+import { toast } from "sonner";
+
+export default function CourseDetail() {
+  const { language } = useLanguage();
+  const ar = language === "ar";
+  const [, params] = useRoute("/courses/:slug");
+  const [, navigate] = useLocation();
+  const catalog = trpc.store.catalog.list.useQuery();
+  const staticCourse = courses.find((item) => item.slug === params?.slug);
+  const managed = catalog.data?.find((item) => item.kind === "course" && item.slug === params?.slug);
+  const [open, setOpen] = useState(0);
+  const { addItem, hasItem } = useCart();
+  const itemId = staticCourse?.id ?? managed?.id ?? "";
+  const { purchase: priorPurchase, isLoading: ownershipLoading } = usePurchaseAvailability(itemId);
+  if (catalog.isLoading && !staticCourse) return <StoreLayout><section className="section"><div className="shell"><div className="empty-state"><h1>{ar ? "جارٍ التحميل…" : "LOADING…"}</h1></div></div></section></StoreLayout>;
+  if (!staticCourse && !managed) return <StoreLayout><section className="section"><div className="shell"><div className="empty-state"><div className="empty-mark">?</div><h1>{ar ? "غير موجود." : "NOT FOUND."}</h1><p>{ar ? "هذا الكورس غير موجود في الكتالوج." : "That course is not in the catalog."}</p><Link className="pop-button" href="/courses">{ar ? "العودة إلى الكورسات" : "Back to courses"}</Link></div></div></section></StoreLayout>;
+  if (!staticCourse && managed) return <ManagedCourseDetail course={managed} />;
+  const baseCourse = staticCourse!;
+  const course = { ...baseCourse, title: managed?.title ?? baseCourse.title, description: managed?.description ?? baseCourse.description, duration: managed?.duration ?? baseCourse.duration, lessons: managed?.lessonCount || baseCourse.lessons, accent: (managed?.accent as typeof baseCourse.accent) ?? baseCourse.accent, price: managed?.price ?? baseCourse.price, originalPrice: managed?.originalPrice ?? baseCourse.originalPrice };
+  const diploma = diplomaForCourse(course);
+  const unavailable = ownershipLoading || Boolean(priorPurchase) || hasItem(course.id, "course");
+  const purchase = () => { if (unavailable) return; addItem({ id: course.id, kind: "course", title: course.title, icon: course.icon, accent: course.accent, price: course.price }); toast.success(ar ? "تمت إضافة الكورس إلى السلة." : "Course added to your cart."); navigate("/cart"); };
+  const purchaseLabel = ownershipLoading ? (ar ? "جارٍ فحص الوصول…" : "Checking access…") : priorPurchase ? (priorPurchase.status === "paid" ? (ar ? "تملكه بالفعل" : "Already owned") : (ar ? "الدفع قيد التنفيذ" : "Checkout in progress")) : hasItem(course.id, "course") ? (ar ? "موجود في السلة" : "Already in cart") : (ar ? "أضف الكورس إلى السلة" : "Add course to cart");
+  return <StoreLayout><section className="detail-hero"><div className="shell"><Link className="back-link" href="/courses"><ArrowLeft size={15} /> {ar ? "كل الكورسات" : "All courses"}</Link><div className="detail-grid"><div className="detail-main"><div className={`detail-mark ${course.accent}`}>{course.icon}</div><span className="eyebrow">{localizedCategory(course.category, language)} • {localizedLevel(course.level, language)}</span><h1>{ar ? course.arabicTitle : course.title}</h1><p>{localizedDescription(course, language)}</p><div className="detail-facts"><span><Clock3 size={15} /> {localizedDuration(course.duration, language)}</span><span><Layers3 size={15} /> {course.lessons} {ar ? "دروس" : "lessons"}</span><span><Check size={15} /> {ar ? "مسار شهادة" : "Certificate pathway"}</span></div></div><aside className="purchase-panel"><h2>{ar ? <>ابدأ هذه<br />المهارة الآن.</> : <>START THIS<br />SKILL NOW.</>}</h2><Price price={course.price} originalPrice={course.originalPrice} /><button className="pop-button" disabled={unavailable} onClick={purchase}><ShoppingBag size={18} /> {purchaseLabel}</button>{diploma && <Link className="sub-action" href={`/diplomas/${diploma.slug}`}>{ar ? `أو احصل على دبلومة ${diploma.arabicTitle} كاملة ←` : `Or get the full ${diploma.title} →`}</Link>}<hr /><ul><li><Check size={16} /> {course.lessons} {ar ? "دروس منظمة" : "structured lessons"}</li><li><Check size={16} /> {ar ? "وصول تعليمي مدى الحياة" : "Lifetime learning access"}</li><li><Check size={16} /> {ar ? "تدريب قائم على المشاريع" : "Project-centered practice"}</li></ul></aside></div></div></section><section className="detail-section"><div className="shell"><h2>{ar ? <>منهج<br />الكورس.</> : <>COURSE<br />SYLLABUS.</>}</h2><div className="syllabus">{course.modules.map((module, index) => <div className="syllabus-item" key={module.title}><button onClick={() => setOpen(open === index ? -1 : index)}><span><b className="module-index">{index + 1}</b>{localizedCatalogText(module.title, language)}</span><ChevronDown size={18} style={{ transform: open === index ? "rotate(180deg)" : "none", transition: "transform .2s" }} /></button>{open === index && <ul>{module.lessons.map((lesson) => <li key={lesson}>{localizedCatalogText(lesson, language)}</li>)}</ul>}</div>)}</div><div style={{ marginTop: 55 }}><span className="eyebrow">{ar ? "مدربك" : "Your instructor"}</span><div className="instructor-card" style={{ marginTop: 14 }}><div className="instructor-avatar">{course.instructor.initials}</div><div><h3>{course.instructor.name}</h3><b>{localizedCatalogText(course.instructor.title, language)}</b><p>{localizedCatalogText(course.instructor.bio, language)}</p></div></div></div></div></section></StoreLayout>;
+}
+
+function ManagedCourseDetail({ course }: { course: { id: string; slug: string; title: string; category: string; description: string | null; duration: string | null; lessonCount: number; accent: string | null; price: number; originalPrice: number | null } }) {
+  const { language } = useLanguage();
+  const ar = language === "ar";
+  const [, navigate] = useLocation();
+  const { addItem, hasItem } = useCart();
+  const { purchase: priorPurchase, isLoading: ownershipLoading } = usePurchaseAvailability(course.id);
+  const accent = ["pink", "teal", "yellow", "purple"].includes(course.accent ?? "") ? course.accent! : "pink";
+  const unavailable = ownershipLoading || Boolean(priorPurchase) || hasItem(course.id, "course");
+  const purchase = () => { if (unavailable) return; addItem({ id: course.id, kind: "course", title: course.title, icon: "✦", accent, price: course.price }); toast.success(ar ? "تمت إضافة الكورس إلى السلة." : "Course added to your cart."); navigate("/cart"); };
+  const purchaseLabel = ownershipLoading ? (ar ? "جارٍ فحص الوصول…" : "Checking access…") : priorPurchase ? (priorPurchase.status === "paid" ? (ar ? "تملكه بالفعل" : "Already owned") : (ar ? "الدفع قيد التنفيذ" : "Checkout in progress")) : hasItem(course.id, "course") ? (ar ? "موجود في السلة" : "Already in cart") : (ar ? "أضف الكورس إلى السلة" : "Add course to cart");
+  return <StoreLayout><section className="detail-hero"><div className="shell"><Link className="back-link" href="/courses"><ArrowLeft size={15} /> {ar ? "كل الكورسات" : "All courses"}</Link><div className="detail-grid"><div className="detail-main"><div className={`detail-mark ${accent}`}>✦</div><span className="eyebrow">{localizedCategory(course.category, language)} • {ar ? "كورس مستقل" : "Standalone course"}</span><h1>{course.title}</h1><p>{course.description ?? (ar ? "كورس مركز مبني لخطوتك العملية التالية في مسارك التعليمي." : "A focused course built for the next practical move in your learning path.")}</p><div className="detail-facts"><span><Clock3 size={15} /> {course.duration ?? (ar ? "تعلم ذاتي" : "Self-paced")}</span><span><Layers3 size={15} /> {course.lessonCount} {ar ? "دروس" : "lessons"}</span><span><Check size={15} /> {ar ? "مسار شهادة" : "Certificate pathway"}</span></div></div><aside className="purchase-panel"><h2>{ar ? <>ابدأ هذه<br />المهارة الآن.</> : <>START THIS<br />SKILL NOW.</>}</h2><Price price={course.price} originalPrice={course.originalPrice ?? undefined} /><button className="pop-button" disabled={unavailable} onClick={purchase}><ShoppingBag size={18} /> {purchaseLabel}</button><hr /><ul><li><Check size={16} /> {course.lessonCount} {ar ? "دروس مخططة" : "planned lessons"}</li><li><Check size={16} /> {ar ? "وصول تعليمي مدى الحياة" : "Lifetime learning access"}</li><li><Check size={16} /> {ar ? "يتم تفعيل الوصول بعد تأكيد الدفع" : "Learning access follows paid confirmation"}</li></ul></aside></div></div></section><section className="detail-section"><div className="shell"><h2>{ar ? <>محتوى<br />الكورس.</> : <>COURSE<br />OUTLINE.</>}</h2><div className="outline-note"><span className="eyebrow">{ar ? "كورس تتم إدارته من لوحة الإدارة" : "Administrator-managed course"}</span><p>{ar ? "تتم إدارة ملخص الكورس وتفاصيل التعلم مباشرة من مدير Tech&Tech، ويمكن إضافة منهج دروس تفصيلي عند تجهيز المحتوى." : "The course summary and learning details are managed directly by the Tech&Tech administrator. A detailed lesson syllabus can be added as the course content is prepared."}</p></div></div></section></StoreLayout>;
+}
